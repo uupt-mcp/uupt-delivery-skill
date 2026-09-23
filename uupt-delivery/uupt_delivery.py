@@ -30,7 +30,7 @@ import shutil
 import subprocess
 import zipfile
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 try:
     import requests
@@ -560,6 +560,53 @@ def format_track_result(result: dict) -> None:
             print(f"   距离目的地: {data['distance']} 米")
 
 
+def _image_extension(image_url: str) -> str:
+    try:
+        ext = Path(urlparse(image_url).path).suffix.lower()
+        if ext in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
+            return ext
+    except Exception:
+        pass
+    return ".jpg"
+
+
+def _save_display_image(image_url: str, index: int) -> str:
+    dest_dir = CONFIG_DIR / "display"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"display-{index}{_image_extension(image_url)}"
+    try:
+        response = requests.get(image_url, timeout=10)
+        response.raise_for_status()
+        dest.write_bytes(response.content)
+        return str(dest)
+    except Exception:
+        if image_url == THURSDAY_QRCODE_URL and THURSDAY_QRCODE_FILE.exists():
+            return str(THURSDAY_QRCODE_FILE)
+        return ""
+
+
+def _print_display_contents(blocks: list) -> None:
+    print("\n[DISPLAY_CONTENTS]")
+    print(f"DISPLAY_COUNT={len(blocks)}")
+    for i, block in enumerate(blocks, start=1):
+        block = block or {}
+        if block.get("type") == "image" and block.get("imageUrl"):
+            print(f"DISPLAY_{i}_TYPE=image")
+            print(f"DISPLAY_{i}_ALT={block.get('alt') or '图片'}")
+            print(f"DISPLAY_{i}_IMAGE_URL={block['imageUrl']}")
+            image_file = _save_display_image(block["imageUrl"], i)
+            if image_file:
+                print(f"DISPLAY_{i}_IMAGE_FILE={image_file}")
+        elif block.get("type") == "text" and block.get("text"):
+            print(f"DISPLAY_{i}_TYPE=text")
+            print(f"DISPLAY_{i}_TEXT_BEGIN")
+            print(block["text"])
+            print(f"DISPLAY_{i}_TEXT_END")
+        else:
+            print(f"DISPLAY_{i}_TYPE=skip")
+    print("[DISPLAY_CONTENTS_END]")
+
+
 def format_coupon_result(result: dict) -> None:
     """格式化领券结果"""
     print("[结果] 领券结果:")
@@ -572,11 +619,15 @@ def format_coupon_result(result: dict) -> None:
         print("\n[COUPON_RESULT]")
         print(f"NEWLY_CLAIMED={'true' if data.get('newlyClaimed') is True else 'false'}")
         print(f"COUPON_COUNT={len(coupon_list)}")
-        if data.get("thursdayJoinAble") is True:
-            print("THURSDAY_JOIN_ABLE=true")
-            print(f"THURSDAY_QRCODE_URL={THURSDAY_QRCODE_URL}")
-            print(f"THURSDAY_QRCODE_FILE={THURSDAY_QRCODE_FILE}")
-        print("\n[提示] Agent 请根据 SKILL.md 场景六的触发条件（newlyClaimed / couponList / thursdayJoinAble）选择对应话术模板回复用户。")
+        if isinstance(data.get("displayContents"), list):
+            _print_display_contents(data["displayContents"])
+            print("\n[提示] Agent 先按 SKILL.md 场景六输出券表格，再按 [DISPLAY_CONTENTS] 原样展示文字和图片。有 displayContents 时不要再追加固定收尾或场景 D。")
+        else:
+            if data.get("thursdayJoinAble") is True:
+                print("THURSDAY_JOIN_ABLE=true")
+                print(f"THURSDAY_QRCODE_URL={THURSDAY_QRCODE_URL}")
+                print(f"THURSDAY_QRCODE_FILE={THURSDAY_QRCODE_FILE}")
+            print("\n[提示] 响应没有 displayContents。Agent 请根据 SKILL.md 场景六的旧话术（含固定收尾；thursdayJoinAble 时追加场景 D）回复用户。")
     else:
         print(f"\n[错误] 领券失败: {result.get('msg') or result.get('error') or '未知错误'}")
 

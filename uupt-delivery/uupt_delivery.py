@@ -621,13 +621,11 @@ def format_coupon_result(result: dict) -> None:
         print(f"COUPON_COUNT={len(coupon_list)}")
         if isinstance(data.get("displayContents"), list):
             _print_display_contents(data["displayContents"])
-            print("\n[提示] Agent 先按 SKILL.md 场景六输出券表格，再按 [DISPLAY_CONTENTS] 原样展示文字和图片。有 displayContents 时不要再追加固定收尾或场景 D。")
-        else:
-            if data.get("thursdayJoinAble") is True:
-                print("THURSDAY_JOIN_ABLE=true")
-                print(f"THURSDAY_QRCODE_URL={THURSDAY_QRCODE_URL}")
-                print(f"THURSDAY_QRCODE_FILE={THURSDAY_QRCODE_FILE}")
-            print("\n[提示] 响应没有 displayContents。Agent 请根据 SKILL.md 场景六的旧话术（含固定收尾；thursdayJoinAble 时追加场景 D）回复用户。")
+        if data.get("thursdayJoinAble") is True:
+            print("THURSDAY_JOIN_ABLE=true")
+            print(f"THURSDAY_QRCODE_URL={THURSDAY_QRCODE_URL}")
+            print(f"THURSDAY_QRCODE_FILE={THURSDAY_QRCODE_FILE}")
+        print("\n[提示] Agent 按 SKILL.md 场景六的顺序回复：先发券结果，再按 [DISPLAY_CONTENTS] 展示接口内容（没有则跳过），最后 thursdayJoinAble=true 时按场景 D 展示淡定星期四。")
     else:
         print(f"\n[错误] 领券失败: {result.get('msg') or result.get('error') or '未知错误'}")
 

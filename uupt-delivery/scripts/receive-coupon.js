@@ -115,15 +115,13 @@ async function main() {
       console.log(`COUPON_COUNT=${couponList.length}`);
       if (Array.isArray(body.displayContents)) {
         await printDisplayContents(body.displayContents);
-        console.log('\n💡 提示: Agent 先按 SKILL.md 场景六输出券表格，再按 [DISPLAY_CONTENTS] 原样展示文字和图片。有 displayContents 时不要再追加固定收尾或场景 D。');
-      } else {
-        if (body.thursdayJoinAble === true) {
-          console.log('THURSDAY_JOIN_ABLE=true');
-          console.log(`THURSDAY_QRCODE_URL=${THURSDAY_QRCODE_URL}`);
-          console.log(`THURSDAY_QRCODE_FILE=${THURSDAY_QRCODE_FILE}`);
-        }
-        console.log('\n💡 提示: 响应没有 displayContents。Agent 请根据 SKILL.md 场景六的旧话术（含固定收尾；thursdayJoinAble 时追加场景 D）回复用户。');
       }
+      if (body.thursdayJoinAble === true) {
+        console.log('THURSDAY_JOIN_ABLE=true');
+        console.log(`THURSDAY_QRCODE_URL=${THURSDAY_QRCODE_URL}`);
+        console.log(`THURSDAY_QRCODE_FILE=${THURSDAY_QRCODE_FILE}`);
+      }
+      console.log('\n💡 提示: Agent 按 SKILL.md 场景六的顺序回复：先发券结果，再按 [DISPLAY_CONTENTS] 展示接口内容（没有则跳过），最后 thursdayJoinAble=true 时按场景 D 展示淡定星期四。');
     } else {
       console.error(`\n❌ 领券失败: ${result.msg || result.message || '未知错误'}`);
       process.exit(1);

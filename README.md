@@ -1,6 +1,6 @@
 # UU跑腿同城配送服务 Skill
 
-[![Version](https://img.shields.io/badge/version-1.2.0-blue.svg)](./uupt-delivery/SKILL.md)
+[![Version](https://img.shields.io/badge/version-1.1.1-blue.svg)](./uupt-delivery/SKILL.md)
 
 Skill 让 AI 助手学会新技能。通过安装本 Skill，AI 助手可以获得同城即时配送和现场帮帮服务的专业能力，在对话中自动识别用户的需求并调用对应的接口来完成任务。
 

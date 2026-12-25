@@ -9,6 +9,7 @@ UU跑腿同城配送服务 Agent Skill (Python 版本)
     python uupt_delivery.py price --from-address="起始地址" --to-address="目的地址" [--city="城市名"] [--order-type="send|help"]
     python uupt_delivery.py create --price-token="询价token" --receiver-phone="收件人电话" [--note="帮帮内容"]
     python uupt_delivery.py detail --order-code="订单编号"
+    python uupt_delivery.py list --page-index="1" [--select-type="1|4"] [--select-note="..."] [--query-year="..."] [--year-page-index="..."]
     python uupt_delivery.py cancel --order-code="订单编号" [--reason="取消原因"]
     python uupt_delivery.py track --order-code="订单编号"
     python uupt_delivery.py coupon [--source="领取来源"]
@@ -29,6 +30,7 @@ import tempfile
 import shutil
 import subprocess
 import zipfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -403,6 +405,39 @@ def receive_coupon_packages(source: int = 1) -> dict:
     return post_request(biz, "/openapiext/v3/aiagentcoupon/receiveCouponPackages")
 
 
+def order_list(page_index: int, select_type=None, select_note=None, query_year=None, year_page_index=None) -> dict:
+    """查询当前授权用户的订单列表
+
+    Args:
+        page_index: 累计页码（必填，首次查询传1，翻页传上次返回的nextPageIndex）
+        select_type: 搜索类型：1=收件人电话，4=收货地址
+        select_note: 类型1传收件人完整电话号码或连续数字片段，类型4传收货地址
+        query_year: 首次查询省略，翻页时传上次返回的nextQueryYear
+        year_page_index: 首次查询省略，翻页时传上次返回的nextYearPageIndex
+    """
+    try:
+        page = int(page_index)
+    except (TypeError, ValueError):
+        raise ValueError("pageIndex 必须为正整数，首次查询传 1，翻页传上次返回的 nextPageIndex")
+    if page < 1:
+        raise ValueError("pageIndex 必须为正整数，首次查询传 1，翻页传上次返回的 nextPageIndex")
+
+    biz = {"pageIndex": page}
+    if select_type not in (None, ""):
+        biz["selectType"] = int(select_type)
+    if select_note not in (None, ""):
+        biz["selectNote"] = str(select_note)
+    if query_year not in (None, ""):
+        biz["queryYear"] = int(query_year)
+    if year_page_index not in (None, ""):
+        biz["yearPageIndex"] = int(year_page_index)
+
+    print("[查询] 正在查询订单列表...")
+    result = post_request(biz, "/openapiext/v3/mcp/orderList")
+    format_order_list_response(result, page)
+    return result
+
+
 # ============ 结果格式化 ============
 
 def format_price_result(result: dict) -> None:
@@ -628,6 +663,184 @@ def format_coupon_result(result: dict) -> None:
         print("\n[提示] Agent 按 SKILL.md 场景六的顺序回复：先发券结果，再按 [DISPLAY_CONTENTS] 展示接口内容（没有则跳过），最后 thursdayJoinAble=true 时按场景 D 展示淡定星期四。")
     else:
         print(f"\n[错误] 领券失败: {result.get('msg') or result.get('error') or '未知错误'}")
+
+
+ORDER_LIST_HEADER = "序号|订单编号|订单类型|取件地 → 送达地|距离|支付金额|订单状态|创建时间|完单时间"
+ORDER_LIST_EMPTY = "—"
+BEIJING_TZ = timezone(timedelta(hours=8))
+
+
+def _current_beijing_year() -> int:
+    return datetime.now(BEIJING_TZ).year
+
+
+def _order_list_cell(value) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ORDER_LIST_EMPTY
+    s = value.strip()
+    for old, new in (
+        ("\\", "\\\\"),
+        ("|", "\\|"),
+        ("\r", " "),
+        ("\n", " "),
+        ("\t", " "),
+        ("&", "&amp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("[", "\\["),
+        ("]", "\\]"),
+        ("*", "\\*"),
+    ):
+        s = s.replace(old, new)
+    return s
+
+
+def _order_list_place(address) -> str:
+    if not isinstance(address, str) or not address.strip():
+        return ORDER_LIST_EMPTY
+    # OpenAPI 将楼栋、门牌等地址补充信息放在末尾的中文括号内
+    extra = address.rfind("（")
+    name = address[:extra] if extra > 0 and address.endswith("）") else address
+    return _order_list_cell(name)
+
+
+def _order_list_time(value, year: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ORDER_LIST_EMPTY
+    try:
+        date = datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return ORDER_LIST_EMPTY
+    if date.year == year:
+        return date.strftime("%m-%d %H:%M")
+    return date.strftime("%Y-%m-%d %H:%M")
+
+
+def _chinese_order(order) -> dict:
+    display = {}
+    if not isinstance(order, dict):
+        return display
+    fields = (
+        ("orderCode", "订单编号"),
+        ("sendTypeName", "订单类型"),
+        ("statusTxt", "订单状态"),
+        ("payAmount", "支付金额"),
+        ("goodsType", "物品类型"),
+        ("distance", "配送距离"),
+        ("senderName", "寄件人"),
+        ("userPhone", "寄件人电话"),
+        ("startAddress", "取件地址"),
+        ("receiverName", "收件人"),
+        ("receiverPhone", "收件人电话"),
+        ("endAddress", "收件地址"),
+        ("subscribeTypeName", "预约类型"),
+        ("subscribeTime", "预约时间"),
+        ("addTime", "创建时间"),
+        ("payTime", "支付时间"),
+    )
+    for source, target in fields:
+        value = order.get(source)
+        if isinstance(value, str) and value.strip():
+            display[target] = value
+    if order.get("statusTxt") == "已完成":
+        value = order.get("finishTime")
+        if isinstance(value, str) and value.strip():
+            display["完成时间"] = value
+    return display
+
+
+def _order_list_table_row(row: dict, index: int, year: int) -> str:
+    status = row.get("订单状态") if isinstance(row.get("订单状态"), str) else ""
+    end = row.get("完成时间") if status == "已完成" else ""
+    route = f"{_order_list_place(row.get('取件地址'))} → {_order_list_place(row.get('收件地址'))}"
+    cells = [
+        str(index),
+        _order_list_cell(row.get("订单编号")),
+        _order_list_cell(row.get("订单类型")),
+        route,
+        _order_list_cell(row.get("配送距离")),
+        _order_list_cell(row.get("支付金额")),
+        _order_list_cell(status),
+        _order_list_time(row.get("创建时间"), year),
+        _order_list_time(end, year),
+    ]
+    return "|" + "|".join(cells) + "|"
+
+
+def _order_list_page_hint(body: dict, query_year: int) -> str:
+    if body.get("pageLimitReached") is True:
+        return "已达到本次查询的翻页上限。"
+    if body.get("hasMore") is False:
+        return "当前查询范围内的订单已全部展示。"
+    next_year = int(body.get("nextQueryYear") or 0)
+    if (
+        body.get("hasMore") is not True
+        or int(body.get("nextPageIndex") or 0) <= 0
+        or next_year <= 0
+        or int(body.get("nextYearPageIndex") or 0) <= 0
+    ):
+        return "本次结果缺少翻页信息。回复「重新查询」可从第一页开始。"
+    if body.get("willCrossYear") is True and next_year < query_year:
+        return f"本次查询中，{query_year} 年的订单已展示完毕。回复「继续」或「下一页」可尝试查询 {next_year} 年的订单。"
+    return "回复「继续」或「下一页」可尝试查询下一页。"
+
+
+def format_order_list_response(result: dict, page_index: int) -> None:
+    """把订单列表响应转为中文字段，并补充展示标题、Markdown 表格与翻页提示（与 MCP 保持一致）"""
+    if not isinstance(result, dict) or str(result.get("code")) != "1":
+        return
+    body = result.get("body")
+    if not isinstance(body, dict) or not isinstance(body.get("orderList"), list):
+        return
+    orders = body["orderList"]
+    if not orders:
+        body["pageHint"] = "未查到符合条件的订单。" if page_index == 1 else "没有更多符合条件的订单了。"
+        return
+
+    query_year = int(body.get("queryYear") or 0)
+    title = ""
+    if query_year > 0:
+        switched = page_index > 1 and int(body.get("yearPageIndex") or 0) == 1
+        title = f"{'已切换至' if switched else '查询年份'} {query_year} 年 · "
+    body["displayTitle"] = f"{title}第 {page_index} 页 · 本页 {len(orders)} 单"
+
+    year = _current_beijing_year()
+    rows = []
+    chinese_orders = []
+    for i, item in enumerate(orders, start=1):
+        row = _chinese_order(item)
+        chinese_orders.append(row)
+        rows.append(_order_list_table_row(row, i, year))
+    body["orderList"] = chinese_orders
+    body["displayTable"] = f"|{ORDER_LIST_HEADER}|\n|---|---|---|---|---|---|---|---|---|\n" + "\n".join(rows)
+    body["pageHint"] = _order_list_page_hint(body, query_year)
+
+
+def _print_order_list_text(text: str) -> None:
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "utf-8"
+        print(text.encode(encoding, errors="replace").decode(encoding, errors="replace"))
+
+
+def format_order_list_result(result: dict) -> None:
+    """格式化订单列表结果"""
+    lines = ["[结果] 订单列表:", json.dumps(result, indent=2, ensure_ascii=False)]
+
+    body = result.get("body") if isinstance(result, dict) else None
+    if isinstance(body, dict):
+        if body.get("displayTitle") or body.get("displayTable") or body.get("pageHint"):
+            lines.append("\n[订单列表]")
+            if body.get("displayTitle"):
+                lines.append(body["displayTitle"])
+            if body.get("displayTable"):
+                lines.append(body["displayTable"])
+            if body.get("pageHint"):
+                lines.append(body["pageHint"])
+    elif isinstance(result, dict) and str(result.get("code")) not in ("1", "None"):
+        lines.append(f"\n[错误] 查询订单列表失败: {result.get('msg') or result.get('error') or '未知错误'}")
+    _print_order_list_text("\n".join(lines))
 
 
 # ============ 版本更新 ============
@@ -914,6 +1127,7 @@ UU跑腿同城配送服务 (Python 版本)
   price        订单询价（支持跑腿配送和帮帮服务）
   create       创建订单
   detail       查询订单详情
+  list         查询订单列表（支持按收件人电话/收货地址搜索、按自然年跨年翻页）
   cancel       取消订单
   track        跑男实时追踪
   coupon       领取优惠券
@@ -929,6 +1143,8 @@ UU跑腿同城配送服务 (Python 版本)
   python uupt_delivery.py create --price-token="xxx" --receiver-phone="13800138000"
   python uupt_delivery.py create --price-token="xxx" --receiver-phone="13800138000" --note="帮我搬一箱矿泉水到3楼"
   python uupt_delivery.py detail --order-code="UU123456789"
+  python uupt_delivery.py list --page-index="1"
+  python uupt_delivery.py list --page-index="1" --select-type="1" --select-note="13800138000"
   python uupt_delivery.py cancel --order-code="UU123456789" --reason="用户改变主意"
   python uupt_delivery.py track --order-code="UU123456789"
   python uupt_delivery.py coupon
@@ -1049,6 +1265,17 @@ def main():
             
             result = order_detail(args.order_code)
             format_detail_result(result, args.order_code)
+
+        elif command == "list":
+            parser.add_argument("--page-index", type=int, required=True, help="累计页码，首次查询传1，翻页传上次返回的nextPageIndex，跨年不重置")
+            parser.add_argument("--select-type", type=int, default=None, help="搜索类型：1=收件人电话，4=收货地址")
+            parser.add_argument("--select-note", default=None, help="类型1传收件人完整电话号码或连续数字片段，类型4传收货地址")
+            parser.add_argument("--query-year", type=int, default=None, help="首次查询省略，翻页时传上次返回的nextQueryYear")
+            parser.add_argument("--year-page-index", type=int, default=None, help="首次查询省略，翻页时传上次返回的nextYearPageIndex")
+            args = parser.parse_args(sys.argv[2:])
+
+            result = order_list(args.page_index, args.select_type, args.select_note, args.query_year, args.year_page_index)
+            format_order_list_result(result)
             
         elif command == "cancel":
             parser.add_argument("--order-code", required=True, help="订单编号")
@@ -1082,7 +1309,7 @@ def main():
             
         else:
             print(f"[错误] 未知命令: {command}")
-            print("   支持的命令: register, price, create, detail, cancel, track, coupon, self-update")
+            print("   支持的命令: register, price, create, detail, list, cancel, track, coupon, self-update")
             print("   使用 -h 查看帮助")
             sys.exit(1)
         

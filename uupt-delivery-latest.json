@@ -1,6 +1,6 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "zipUrl": "https://otherfiles.uupt.com/skills/uupt-delivery.zip",
-  "notes": "新增领取优惠券能力，优化星期四活动太阳码图片展示，建议升级到最新版本",
-  "publishedAt": "2026-08-27"
+  "notes": "新增查询订单列表能力（支持按收件人电话/收货地址搜索、按自然年跨年翻页），建议升级到最新版本",
+  "publishedAt": "2026-12-25"
 }

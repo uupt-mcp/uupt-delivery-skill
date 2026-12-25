@@ -394,6 +394,176 @@ async function orderDetail(params) {
 }
 
 /**
+ * 查询订单列表
+ * @param {Object} params - 查询参数
+ * @param {number} params.pageIndex - 累计页码（必填，首次查询传1，翻页传上次返回的nextPageIndex）
+ * @param {number} [params.selectType] - 搜索类型：1=收件人电话，4=收货地址
+ * @param {string} [params.selectNote] - 类型1传收件人完整电话号码或连续数字片段，类型4传收货地址
+ * @param {number} [params.queryYear] - 首次查询省略，翻页时传上次返回的nextQueryYear
+ * @param {number} [params.yearPageIndex] - 首次查询省略，翻页时传上次返回的nextYearPageIndex
+ */
+async function orderList(params = {}) {
+  const { pageIndex, selectType, selectNote, queryYear, yearPageIndex } = params;
+  const page = Number(pageIndex);
+  if (!Number.isInteger(page) || page < 1) {
+    throw new Error('pageIndex 必须为正整数，首次查询传 1，翻页传上次返回的 nextPageIndex');
+  }
+
+  const biz = { pageIndex: page };
+  const addInt = (key, value, label) => {
+    if (value === undefined || value === null || value === '') return;
+    const n = Number(value);
+    if (!Number.isInteger(n)) {
+      throw new Error(`${label} 必须为整数`);
+    }
+    biz[key] = n;
+  };
+  addInt('selectType', selectType, 'selectType');
+  if (selectNote !== undefined && selectNote !== null && selectNote !== '') {
+    biz.selectNote = String(selectNote);
+  }
+  addInt('queryYear', queryYear, 'queryYear');
+  addInt('yearPageIndex', yearPageIndex, 'yearPageIndex');
+
+  console.log('📋 正在查询订单列表...');
+  const result = await postRequest(biz, '/openapiext/v3/mcp/orderList');
+  formatOrderListResponse(result, page);
+  return result;
+}
+
+const ORDER_LIST_HEADER = '序号|订单编号|订单类型|取件地 → 送达地|距离|支付金额|订单状态|创建时间|完单时间';
+const ORDER_LIST_EMPTY = '—';
+
+function currentBeijingYear() {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric' }).formatToParts(new Date());
+  const yearPart = parts.find(part => part.type === 'year');
+  return yearPart ? parseInt(yearPart.value, 10) : new Date().getFullYear();
+}
+
+function orderListCell(value) {
+  if (typeof value !== 'string' || value.trim() === '') return ORDER_LIST_EMPTY;
+  return value.trim()
+    .replace(/\\/g, '\\\\')
+    .replace(/\|/g, '\\|')
+    .replace(/\r/g, ' ')
+    .replace(/\n/g, ' ')
+    .replace(/\t/g, ' ')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\[/g, '\\[')
+    .replace(/\]/g, '\\]')
+    .replace(/\*/g, '\\*');
+}
+
+function orderListPlace(address) {
+  if (typeof address !== 'string' || address.trim() === '') return ORDER_LIST_EMPTY;
+  // OpenAPI 将楼栋、门牌等地址补充信息放在末尾的中文括号内
+  const extra = address.lastIndexOf('（');
+  const name = extra > 0 && address.endsWith('）') ? address.slice(0, extra) : address;
+  return orderListCell(name);
+}
+
+function orderListTime(value, year) {
+  if (typeof value !== 'string' || value.trim() === '') return ORDER_LIST_EMPTY;
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/);
+  if (!match) return ORDER_LIST_EMPTY;
+  const [, y, mo, d, h, mi, s] = match.map(Number);
+  const date = new Date(Date.UTC(y, mo - 1, d, h, mi, s));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d ||
+      date.getUTCHours() !== h || date.getUTCMinutes() !== mi || date.getUTCSeconds() !== s) {
+    return ORDER_LIST_EMPTY;
+  }
+  const pad = n => String(n).padStart(2, '0');
+  return y === year ? `${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}` : `${y}-${pad(mo)}-${pad(d)} ${pad(h)}:${pad(mi)}`;
+}
+
+function chineseOrder(order) {
+  const display = {};
+  if (!order || typeof order !== 'object') return display;
+  const put = (key, value) => {
+    if (typeof value === 'string' && value.trim() !== '') display[key] = value;
+  };
+  put('订单编号', order.orderCode);
+  put('订单类型', order.sendTypeName);
+  put('订单状态', order.statusTxt);
+  put('支付金额', order.payAmount);
+  put('物品类型', order.goodsType);
+  put('配送距离', order.distance);
+  put('寄件人', order.senderName);
+  put('寄件人电话', order.userPhone);
+  put('取件地址', order.startAddress);
+  put('收件人', order.receiverName);
+  put('收件人电话', order.receiverPhone);
+  put('收件地址', order.endAddress);
+  put('预约类型', order.subscribeTypeName);
+  put('预约时间', order.subscribeTime);
+  put('创建时间', order.addTime);
+  put('支付时间', order.payTime);
+  if (order.statusTxt === '已完成') {
+    put('完成时间', order.finishTime);
+  }
+  return display;
+}
+
+function orderListTableRow(row, index, year) {
+  const status = typeof row['订单状态'] === 'string' ? row['订单状态'] : '';
+  const end = status === '已完成' ? row['完成时间'] : '';
+  const route = `${orderListPlace(row['取件地址'])} → ${orderListPlace(row['收件地址'])}`;
+  return `|${[
+    index,
+    orderListCell(row['订单编号']),
+    orderListCell(row['订单类型']),
+    route,
+    orderListCell(row['配送距离']),
+    orderListCell(row['支付金额']),
+    orderListCell(status),
+    orderListTime(row['创建时间'], year),
+    orderListTime(end, year)
+  ].join('|')}|`;
+}
+
+function orderListPageHint(body, queryYear) {
+  if (body.pageLimitReached === true) return '已达到本次查询的翻页上限。';
+  if (body.hasMore === false) return '当前查询范围内的订单已全部展示。';
+  const nextYear = Number(body.nextQueryYear) || 0;
+  if (body.hasMore !== true || (Number(body.nextPageIndex) || 0) <= 0 || nextYear <= 0 || (Number(body.nextYearPageIndex) || 0) <= 0) {
+    return '本次结果缺少翻页信息。回复「重新查询」可从第一页开始。';
+  }
+  if (body.willCrossYear === true && nextYear < queryYear) {
+    return `本次查询中，${queryYear} 年的订单已展示完毕。回复「继续」或「下一页」可尝试查询 ${nextYear} 年的订单。`;
+  }
+  return '回复「继续」或「下一页」可尝试查询下一页。';
+}
+
+function formatOrderListResponse(result, pageIndex) {
+  if (!result || typeof result !== 'object' || String(result.code) !== '1') return;
+  const body = result.body;
+  if (!body || typeof body !== 'object' || !Array.isArray(body.orderList)) return;
+  const orders = body.orderList;
+  if (orders.length === 0) {
+    body.pageHint = pageIndex === 1 ? '未查到符合条件的订单。' : '没有更多符合条件的订单了。';
+    return;
+  }
+  const queryYear = Number(body.queryYear) || 0;
+  let title = '';
+  if (queryYear > 0) {
+    const switched = pageIndex > 1 && Number(body.yearPageIndex) === 1;
+    title = `${switched ? '已切换至' : '查询年份'} ${queryYear} 年 · `;
+  }
+  body.displayTitle = `${title}第 ${pageIndex} 页 · 本页 ${orders.length} 单`;
+  const year = currentBeijingYear();
+  const rows = [];
+  body.orderList = orders.map((item, i) => {
+    const row = chineseOrder(item);
+    rows.push(orderListTableRow(row, i + 1, year));
+    return row;
+  });
+  body.displayTable = `|${ORDER_LIST_HEADER}|\n|---|---|---|---|---|---|---|---|---|\n${rows.join('\n')}`;
+  body.pageHint = orderListPageHint(body, queryYear);
+}
+
+/**
  * 取消订单
  * @param {Object} params - 取消参数
  * @param {string} params.orderCode - 订单编号（必填）
@@ -592,6 +762,7 @@ module.exports = {
   orderPrice,
   createOrder,
   orderDetail,
+  orderList,
   cancelOrder,
   driverTrack,
   receiveCouponPackages,
@@ -618,6 +789,7 @@ if (require.main === module) {
   node scripts/order-price.js    - 订单询价（支持跑腿配送和帮帮服务）
   node scripts/create-order.js   - 创建订单
   node scripts/order-detail.js   - 查询订单详情
+  node scripts/order-list.js     - 查询订单列表
   node scripts/cancel-order.js   - 取消订单
   node scripts/driver-track.js   - 跑男实时追踪
   node scripts/receive-coupon.js - 领取优惠券
